@@ -74,6 +74,7 @@ fun ErrorScreen(
     canUpload: Boolean = false,
     canRestart: Boolean = true,
     onShareLogsClick: () -> Unit = {},
+    onCopyLogsClick: () -> Unit = {},
     onUploadClick: () -> Unit = {},
     onRestartClick: () -> Unit = {},
     onExitClick: () -> Unit = {},
@@ -91,6 +92,7 @@ fun ErrorScreen(
             canUpload = canUpload,
             canRestart = canRestart,
             onShareLogsClick = onShareLogsClick,
+            onCopyLogsClick = onCopyLogsClick,
             onUploadClick = onUploadClick,
             onRestartClick = onRestartClick,
             onExitClick = onExitClick,
@@ -106,6 +108,7 @@ fun ErrorScreen(
             canUpload = canUpload,
             canRestart = canRestart,
             onShareLogsClick = onShareLogsClick,
+            onCopyLogsClick = onCopyLogsClick,
             onUploadClick = onUploadClick,
             onRestartClick = onRestartClick,
             onExitClick = onExitClick,
@@ -127,6 +130,7 @@ private fun ErrorScreenLandscape(
     canUpload: Boolean,
     canRestart: Boolean,
     onShareLogsClick: () -> Unit,
+    onCopyLogsClick: () -> Unit,
     onUploadClick: () -> Unit,
     onRestartClick: () -> Unit,
     onExitClick: () -> Unit,
@@ -190,6 +194,7 @@ private fun ErrorScreenLandscape(
                 canUpload = canUpload,
                 canRestart = canRestart,
                 onShareLogsClick = onShareLogsClick,
+                onCopyLogsClick = onCopyLogsClick,
                 onUploadClick = onUploadClick,
                 onRestartClick = onRestartClick,
                 onExitClick = onExitClick
@@ -208,6 +213,7 @@ private fun ErrorScreenPortrait(
     canUpload: Boolean,
     canRestart: Boolean,
     onShareLogsClick: () -> Unit,
+    onCopyLogsClick: () -> Unit,
     onUploadClick: () -> Unit,
     onRestartClick: () -> Unit,
     onExitClick: () -> Unit,
@@ -272,6 +278,16 @@ private fun ErrorScreenPortrait(
                                 onClick = {
                                     showMenu = false
                                     onShareLogsClick()
+                                },
+                                enabled = shareLogs
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    MarqueeText(text = "Copy nhật ký")
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onCopyLogsClick()
                                 },
                                 enabled = shareLogs
                             )
@@ -367,6 +383,7 @@ private fun ActionLayout(
     canUpload: Boolean,
     canRestart: Boolean,
     onShareLogsClick: () -> Unit = {},
+    onCopyLogsClick: () -> Unit = {},
     onUploadClick: () -> Unit = {},
     onRestartClick: () -> Unit = {},
     onExitClick: () -> Unit = {}
@@ -402,6 +419,12 @@ private fun ActionLayout(
                     onClick = onShareLogsClick
                 ) {
                     MarqueeText(text = stringResource(R.string.crash_share_logs))
+                }
+                ScalingActionButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onCopyLogsClick
+                ) {
+                    MarqueeText(text = "Copy nhật ký")
                 }
             }
             if (canRestart) {

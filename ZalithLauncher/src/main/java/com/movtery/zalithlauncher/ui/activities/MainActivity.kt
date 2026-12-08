@@ -28,10 +28,16 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import vn.launcher.mobile.bridge.VnMobileCoordinator
+import vn.launcher.mobile.ui.screens.VnLauncherShell
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +79,7 @@ import com.movtery.zalithlauncher.ui.screens.NormalNavKey
 import com.movtery.zalithlauncher.ui.screens.content.elements.Background
 import com.movtery.zalithlauncher.ui.screens.content.elements.LaunchGameOperation
 import com.movtery.zalithlauncher.ui.screens.content.elements.TitleTaskFlowDialog
+import com.movtery.zalithlauncher.ui.screens.content.navigateToDownload
 import com.movtery.zalithlauncher.ui.screens.content.navigateToLogView
 import com.movtery.zalithlauncher.ui.screens.content.navigateToWeb
 import com.movtery.zalithlauncher.ui.screens.main.MainScreen
@@ -91,6 +98,7 @@ import com.movtery.zalithlauncher.upgrade.UpgradePrefs
 import com.movtery.zalithlauncher.utils.compareLangTag
 import com.movtery.zalithlauncher.utils.copyText
 import com.movtery.zalithlauncher.utils.festival.getTodayFestivals
+import com.movtery.zalithlauncher.ui.components.LocalFileRevisions
 import com.movtery.zalithlauncher.utils.file.shareFile
 import com.movtery.zalithlauncher.utils.isChinese
 import com.movtery.zalithlauncher.utils.logging.Logger
@@ -116,6 +124,7 @@ import com.movtery.zalithlauncher.viewmodel.SponsorsDialog
 import com.movtery.zalithlauncher.viewmodel.SponsorsViewModel
 import com.movtery.zalithlauncher.viewmodel.VulkanCheckerViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -209,6 +218,25 @@ class MainActivity : BaseAppCompatActivity() {
      */
     private var fmEventRegistrar: FileManagerEventRegistrar? = null
 
+    private lateinit var vnCoordinator: VnMobileCoordinator
+    private val showLegacyZalithMain = mutableStateOf(false)
+
+    private val pickModpackLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            vnCoordinator.handlePickedModpackUri(uri)
+        }
+    }
+
+    private val pickControlLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            vnCoordinator.handlePickedControlUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         //处理外部导入
@@ -219,6 +247,29 @@ class MainActivity : BaseAppCompatActivity() {
         //加载插件
         PluginLoader.loadAllPlugins(this, false)
         refreshData()
+
+        vnCoordinator = VnMobileCoordinator(
+            context = this,
+            scope = lifecycleScope,
+            launchGameViewModel = launchGameViewModel,
+            onRequestModpackPicker = {
+                pickModpackLauncher.launch(arrayOf("*/*"))
+            },
+            onRequestControlPicker = {
+                pickControlLauncher.launch(arrayOf("application/json", "*/*"))
+            },
+            onRequestMsLoginUi = {
+                screenBackStackModel.mainScreen.navigateTo(
+                    screenKey = NormalNavKey.AccountManager()
+                )
+                showLegacyZalithMain.value = true
+            },
+            onRequestDownloadGameUi = {
+                screenBackStackModel.navigateToDownload()
+                showLegacyZalithMain.value = true
+            }
+        )
+        vnCoordinator.startObserving()
 
         //注册文件管理器事件监听
         fmEventRegistrar = FileManagerEventRegistrar(this, ::onFileManagerEvent).also { it.start() }
@@ -233,12 +284,14 @@ class MainActivity : BaseAppCompatActivity() {
             }
         }
 
-        //拉取当月赞助者数据
+        // Sponsors dialog disabled for VN Launcher Mobile UI
+        /*
         lifecycleScope.launch {
             sponsorsViewModel.loadOnStart(
                 showLastMonth = GuideProgress.isPlayed(GuideKeys.Main) && !isImporting
             )
         }
+        */
 
         //错误信息展示
         lifecycleScope.launch {
@@ -316,7 +369,7 @@ class MainActivity : BaseAppCompatActivity() {
                             context = this@MainActivity,
                             rootPath = event.rootPath,
                             currentPath = event.currentPath,
-                            logsDir = PathManager.DIR_LAUNCHER_LOGS.absolutePath
+                            logsDir = PathManager.getLauncherLogsDir(this@MainActivity).absolutePath
                         )
                     }
                     else -> {
@@ -345,26 +398,37 @@ class MainActivity : BaseAppCompatActivity() {
                     guides.mainScreen,
                     nextTip = { NextTipLabel(it) }
                 ) {
-                    Background(
-                        modifier = Modifier.fillMaxSize(),
-                        viewModel = backgroundViewModel
-                    )
-
-                    MainScreen(
-                        screenBackStackModel = screenBackStackModel,
-                        eventViewModel = eventViewModel,
-                        modpackImportViewModel = modpackImportViewModel,
-                        modifyVersionViewModel = modifyVersionViewModel,
-                        submitError = {
-                            errorViewModel.showError(it)
+                    val vnState by vnCoordinator.state.collectAsState()
+                    if (showLegacyZalithMain.value) {
+                        Background(
+                            modifier = Modifier.fillMaxSize(),
+                            viewModel = backgroundViewModel
+                        )
+                        val curNavKey = screenBackStackModel.mainScreen.currentKey
+                        LaunchedEffect(curNavKey) {
+                            if (curNavKey == NormalNavKey.LauncherMain) {
+                                showLegacyZalithMain.value = false
+                            }
                         }
-                    )
-
-                    //节日彩蛋效果层
-                    FestivalEffects(
-                        modifier = Modifier.fillMaxSize(),
-                        festivals = festivals
-                    )
+                        MainScreen(
+                            screenBackStackModel = screenBackStackModel,
+                            eventViewModel = eventViewModel,
+                            modpackImportViewModel = modpackImportViewModel,
+                            modifyVersionViewModel = modifyVersionViewModel,
+                            submitError = {
+                                errorViewModel.showError(it)
+                            }
+                        )
+                        FestivalEffects(
+                            modifier = Modifier.fillMaxSize(),
+                            festivals = festivals
+                        )
+                    } else {
+                        VnLauncherShell(
+                            state = vnState,
+                            actions = vnCoordinator.actions
+                        )
+                    }
 
                     //启动游戏操作流程
                     LaunchGameOperation(
@@ -393,6 +457,7 @@ class MainActivity : BaseAppCompatActivity() {
                             screenBackStackModel.mainScreen.backStack.navigateToWeb(url)
                         },
                         backToMain = {
+                            showLegacyZalithMain.value = false
                             screenBackStackModel.mainScreen.clearWith(NormalNavKey.LauncherMain)
                         },
                         checkIfInWebScreen = {
@@ -516,13 +581,15 @@ class MainActivity : BaseAppCompatActivity() {
                     onLinkClick = { eventViewModel.sendEvent(EventViewModel.Event.OpenLink(it)) }
                 )
 
-                //当月赞助者对话框 / 上月赞助者结算报告
+                // SponsorsDialog disabled for VN Launcher Mobile UI
+                /*
                 SponsorsDialog(
                     viewModel = sponsorsViewModel,
                     onSupportClick = {
                         eventViewModel.sendEvent(EventViewModel.Event.OpenLink(URL_SUPPORT))
                     }
                 )
+                */
 
                 //版本修改操作流程
                 ModifyVersionOperation(
@@ -616,6 +683,8 @@ class MainActivity : BaseAppCompatActivity() {
                     }
                 )
                 if (!success) throw RuntimeException()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: TooFrequentOperationException) {
                 //太频繁了
                 return@launch
@@ -801,6 +870,7 @@ class MainActivity : BaseAppCompatActivity() {
     override fun onResume() {
         super.onResume()
         ControlManager.checkDefaultAndRefresh(this@MainActivity)
+        LocalFileRevisions.revalidateAll()
     }
 
     @SuppressLint("RestrictedApi")

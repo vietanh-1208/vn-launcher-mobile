@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.*
 
 plugins {
     alias(libs.plugins.android.application)
@@ -422,6 +423,8 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     debugImplementation(libs.androidx.ui.tooling)
     implementation(libs.androidx.material3)
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.constraintlayout.compose)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
@@ -454,6 +457,10 @@ dependencies {
     implementation(project(":InputMap"))
     implementation(project(":Guide"))
     implementation(project(":PetLib"))
+    //NoteWeaver
+    implementation(libs.noteweaver.core)
+    implementation(libs.noteweaver.android)
+    implementation(libs.noteweaver.provider.minecraft)
     //Utils
     implementation(libs.bytehook)
     implementation(libs.gson)

@@ -1,0 +1,40 @@
+[package]
+name = "vn-core"
+version = "2.6.2"
+edition = "2021"
+authors = ["VN Launcher Open Source Community"]
+description = "Shared Rust core for VN Launcher PC & Mobile (Offline UUIDv3, Microsoft Auth, Modrinth/CurseForge, Unified 3-format Modpack Importer)"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "vn_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+md-5 = "0.10"
+rayon = "1.10"
+dirs = "5.0"
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
+jni = "0.21"
+libc = "0.2"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "blocking"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_SystemInformation", "Win32_Foundation"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

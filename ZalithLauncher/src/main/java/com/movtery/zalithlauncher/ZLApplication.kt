@@ -30,6 +30,7 @@ import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
+import coil3.request.addLastModifiedToFileCacheKey
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import com.kyant.fishnet.Fishnet
@@ -61,9 +62,20 @@ class ZLApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun onCreate() {
-        GlobalContext = this
-        TLSSecurity.install()
-        refreshContext(this)
+        runCatching {
+            GlobalContext = this@ZLApplication
+            TLSSecurity.install()
+            refreshContext(this)
+
+            Fishnet.init(this, PathManager.DIR_NATIVE_LOGS.absolutePath)
+            MMKV.initialize(this)
+            loadAllSettings(this)
+            Logger.initialize(this)
+        }.onFailure {
+            onLaunchFailed(it)
+            return
+        }
+
         //初始化任务保活控制器，需在任何任务开始前完成初始化
         TaskKeepAlive.initialize(this)
 
@@ -77,7 +89,7 @@ class ZLApplication : Application(), SingletonImageLoader.Factory {
             Logger.error("Startup", "An exception occurred", throwable)
 
             writeCrashFile(
-                file = PathManager.FILE_CRASH_REPORT,
+                file = PathManager.getLauncherCrashFile(this),
                 throwable = throwable
             ) { t ->
                 Logger.error("AppCrash", "An exception occurred while saving the crash report", t)
@@ -89,13 +101,6 @@ class ZLApplication : Application(), SingletonImageLoader.Factory {
 
         super.onCreate()
         runCatching {
-            Fishnet.init(this, PathManager.DIR_NATIVE_LOGS.absolutePath)
-
-            MMKV.initialize(this)
-            loadAllSettings(this)
-
-            Logger.initialize(this)
-
             initializeData()
             PathManager.DIR_FILES_PRIVATE = getDir("files", MODE_PRIVATE)
             DEVICE_ARCHITECTURE = Architecture.getDeviceArchitecture()
@@ -104,15 +109,18 @@ class ZLApplication : Application(), SingletonImageLoader.Factory {
                 val originalJNIDirectory = applicationInfo.nativeLibraryDir
                 applicationInfo.nativeLibraryDir = originalJNIDirectory.take(originalJNIDirectory.lastIndexOf("/")) + "/x86"
             }
-        }.onFailure { launchTh ->
-            writeCrashFile(
-                file = PathManager.FILE_CRASH_REPORT,
-                throwable = launchTh
-            ) {
-                Log.w("ZLApplication", "An exception occurred while saving the crash report", it)
-            }
-            showFatalError(this, launchTh)
+        }.onFailure(::onLaunchFailed)
+    }
+
+    private fun onLaunchFailed(launchTh: Throwable) {
+        val crashReport = PathManager.getLauncherCrashFile(this)
+        writeCrashFile(
+            file = crashReport,
+            throwable = launchTh
+        ) {
+            Log.w("ZLApplication", "An exception occurred while saving the crash report", it)
         }
+        showFatalError(this, launchTh)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -141,6 +149,7 @@ class ZLApplication : Application(), SingletonImageLoader.Factory {
                 add(GifDecoder.Factory())
                 add(SvgDecoder.Factory())
             }
+            .addLastModifiedToFileCacheKey(true)
             .crossfade(true)
             .build()
     }

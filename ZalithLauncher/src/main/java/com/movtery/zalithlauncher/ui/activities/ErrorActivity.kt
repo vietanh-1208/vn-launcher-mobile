@@ -22,6 +22,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Parcelable
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
@@ -119,7 +120,7 @@ class ErrorActivity : BaseAppCompatActivity() {
                     message = message,
                     messageBody = messageBody,
                     crashType = CrashType.LAUNCHER_CRASH,
-                    logFile = PathManager.FILE_CRASH_REPORT
+                    logFile = PathManager.getLauncherCrashFile(this)
                 )
             }
         }
@@ -155,6 +156,13 @@ class ErrorActivity : BaseAppCompatActivity() {
                         onShareLogsClick = {
                             if (logExists) {
                                 shareFile(this@ErrorActivity, logFile)
+                            }
+                        },
+                        onCopyLogsClick = {
+                            if (logExists) {
+                                val text = runCatching { logFile.readText() }.getOrDefault("")
+                                copyText("VN Launcher Log", text.ifBlank { errorMessage.messageBody }, this@ErrorActivity)
+                                Toast.makeText(this@ErrorActivity, "Đã copy nhật ký vào bộ nhớ tạm!", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onUploadClick = {
