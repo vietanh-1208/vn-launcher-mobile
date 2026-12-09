@@ -51,6 +51,7 @@ import io.ktor.client.plugins.*
 import io.ktor.client.request.*
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -79,9 +80,67 @@ private const val MAX_CONSECUTIVE_POLL_FAILURES = 5
 
 const val MICROSOFT_AUTH_URL = "https://login.microsoftonline.com"
 const val LIVE_AUTH_URL = "https://login.live.com"
+const val LIVE_CLIENT_ID = "00000000402b5328"
+const val LIVE_REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
+const val LIVE_AUTHORIZE_URL =
+    "$LIVE_AUTH_URL/oauth20_authorize.srf?client_id=$LIVE_CLIENT_ID&response_type=code&redirect_uri=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf&scope=service%3A%3Auser.auth.xboxlive.com%3A%3AMBI_SSL&prompt=select_account"
 const val XBL_AUTH_URL = "https://user.auth.xboxlive.com"
 const val XSTS_AUTH_URL = "https://xsts.auth.xboxlive.com"
 const val MINECRAFT_SERVICES_URL = "https://api.minecraftservices.com"
+
+object LiveOAuthCodeHolder {
+    @Volatile
+    private var deferred: CompletableDeferred<String?>? = null
+
+    fun beginSession() {
+        deferred?.cancel()
+        deferred = CompletableDeferred()
+    }
+
+    fun complete(code: String?) {
+        deferred?.complete(code)
+    }
+
+    suspend fun awaitCode(checkLeftWeb: suspend (Int) -> Boolean): String = coroutineScope {
+        val cur = deferred ?: throw CancellationException("No active OAuth session")
+        var elapsed = 0
+        delay(800) // give WebView a moment to navigate onto WebScreen
+        while (!cur.isCompleted) {
+            ensureActive()
+            if (checkLeftWeb(elapsed)) {
+                cur.cancel()
+                throw CancellationException("User left web login")
+            }
+            delay(300)
+            elapsed += 1
+        }
+        cur.await() ?: throw CancellationException("Microsoft login cancelled or denied")
+    }
+}
+
+suspend fun exchangeLiveAuthCode(code: String, context: CoroutineContext): Pair<String, String> = coroutineScope {
+    try {
+        withRetry {
+            val response = submitForm<JsonObject>(
+                url = "$LIVE_AUTH_URL/oauth20_token.srf",
+                parameters = Parameters.build {
+                    append("client_id", LIVE_CLIENT_ID)
+                    append("code", code)
+                    append("grant_type", "authorization_code")
+                    append("redirect_uri", LIVE_REDIRECT_URI)
+                    append("scope", "service::user.auth.xboxlive.com::MBI_SSL")
+                },
+                context = context
+            )
+            Pair(
+                response["access_token"].text(),
+                response["refresh_token"]?.jsonPrimitive?.content ?: ""
+            )
+        }
+    } catch (e: ResponseException) {
+        throw e.toAccountLoginException(LoginStage.MICROSOFT_TOKEN)
+    }
+}
 
 /**
  * 从 Microsoft 身份验证终端节点获取设备代码响应
@@ -283,7 +342,7 @@ private suspend fun refreshAccessToken(
             val response = submitForm<JsonObject>(
                 url = "$LIVE_AUTH_URL/oauth20_token.srf",
                 parameters = Parameters.build {
-                    append("client_id", BuildKeys.OAUTH_CLIENT_ID)
+                    append("client_id", BuildKeys.OAUTH_CLIENT_ID.ifBlank { LIVE_CLIENT_ID })
                     append("refresh_token", refreshToken)
                     append("grant_type", "refresh_token")
                 },

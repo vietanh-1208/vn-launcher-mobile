@@ -20,10 +20,14 @@ package com.movtery.zalithlauncher.ui.screens.content
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.movtery.zalithlauncher.game.account.microsoft.LIVE_REDIRECT_URI
+import com.movtery.zalithlauncher.game.account.microsoft.LiveOAuthCodeHolder
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -132,14 +136,30 @@ fun WebViewScreen(
                     factory = {
                         WebView(context).apply {
                             webViewClient = object : WebViewClient() {
+                                private fun tryCaptureLiveOAuth(url: String?): Boolean {
+                                    if (url != null && url.startsWith(LIVE_REDIRECT_URI)) {
+                                        val code = runCatching { Uri.parse(url).getQueryParameter("code") }.getOrNull()
+                                        LiveOAuthCodeHolder.complete(code)
+                                        return true
+                                    }
+                                    return false
+                                }
+
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    if (tryCaptureLiveOAuth(request?.url?.toString())) return true
+                                    return super.shouldOverrideUrlLoading(view, request)
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
+                                    tryCaptureLiveOAuth(url)
                                     webUrl = url ?: ""
                                     isWebLoading = false
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
+                                    tryCaptureLiveOAuth(url)
                                     webUrl = url ?: ""
                                     isWebLoading = true
                                 }

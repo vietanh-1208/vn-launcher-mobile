@@ -22,6 +22,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import com.movtery.zalithlauncher.BuildKeys
 import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.context.COPY_LABEL_DEVICE_CODE
 import com.movtery.zalithlauncher.coroutine.Task
@@ -31,6 +32,9 @@ import com.movtery.zalithlauncher.game.account.auth_server.data.AuthServer
 import com.movtery.zalithlauncher.game.account.auth_server.getAuthServeInfo
 import com.movtery.zalithlauncher.game.account.microsoft.AsyncStatus
 import com.movtery.zalithlauncher.game.account.microsoft.AuthType
+import com.movtery.zalithlauncher.game.account.microsoft.LIVE_AUTHORIZE_URL
+import com.movtery.zalithlauncher.game.account.microsoft.LiveOAuthCodeHolder
+import com.movtery.zalithlauncher.game.account.microsoft.exchangeLiveAuthCode
 import com.movtery.zalithlauncher.game.account.microsoft.fetchDeviceCodeResponse
 import com.movtery.zalithlauncher.game.account.microsoft.getTokenResponse
 import com.movtery.zalithlauncher.game.account.microsoft.microsoftAuthAsync
@@ -106,33 +110,14 @@ fun microsoftLogin(
         task = { task ->
             Logger.info(TAG, "Starting Microsoft account login")
             task.updateProgress(-1f)
-            task.updateMessage(androidText(R.string.account_microsoft_fetch_device_code))
-            val deviceCode = fetchDeviceCodeResponse(coroutineContext)
-            Logger.debug(TAG, "Device code received, verification url: ${deviceCode.verificationUrl}, expires in ${deviceCode.expiresIn}s")
-            withContext(Dispatchers.Main) {
-                copyText(COPY_LABEL_DEVICE_CODE, deviceCode.userCode, context, false)
-            }
-            showToast(
-                androidText(R.string.account_microsoft_coped_device_code, deviceCode.userCode),
-                Toast.LENGTH_SHORT
-            )
-            if (useSystemBrowser) {
-                toSystemBrowser(deviceCode.verificationUrl)
-            } else {
-                toWeb(deviceCode.verificationUrl)
-            }
-            task.updateProgress(-1f)
-            task.updateMessage(androidText(R.string.account_microsoft_get_token, deviceCode.userCode))
-            val tokenResponse = getTokenResponse(deviceCode, coroutineContext) { time ->
-                if (useSystemBrowser) {
-                    //验证在系统浏览器中进行
-                    false
-                } else {
+            val (accessToken, refreshToken) = if (BuildKeys.OAUTH_CLIENT_ID.isBlank()) {
+                Logger.info(TAG, "OAUTH_CLIENT_ID is blank, using Live OAuth2 WebView flow")
+                LiveOAuthCodeHolder.beginSession()
+                toWeb(LIVE_AUTHORIZE_URL)
+                val code = LiveOAuthCodeHolder.awaitCode { elapsed ->
                     (!checkIfInWebScreen()).also { exit ->
-                        if (exit && time > 0) {
-                            //如果已退出网页，则视为用户想要退出登录
-                            //弹出提示
-                            Logger.debug(TAG, "User left the web page during device code polling")
+                        if (exit && elapsed > 0) {
+                            Logger.debug(TAG, "User left the web page during Live OAuth login")
                             showToast(
                                 androidText(R.string.account_microsoft_exit_by_user),
                                 Toast.LENGTH_LONG
@@ -140,14 +125,53 @@ fun microsoftLogin(
                         }
                     }
                 }
-            }
-            if (!useSystemBrowser) {
                 backToMain()
+                exchangeLiveAuthCode(code, coroutineContext)
+            } else {
+                task.updateMessage(androidText(R.string.account_microsoft_fetch_device_code))
+                val deviceCode = fetchDeviceCodeResponse(coroutineContext)
+                Logger.debug(TAG, "Device code received, verification url: ${deviceCode.verificationUrl}, expires in ${deviceCode.expiresIn}s")
+                withContext(Dispatchers.Main) {
+                    copyText(COPY_LABEL_DEVICE_CODE, deviceCode.userCode, context, false)
+                }
+                showToast(
+                    androidText(R.string.account_microsoft_coped_device_code, deviceCode.userCode),
+                    Toast.LENGTH_SHORT
+                )
+                if (useSystemBrowser) {
+                    toSystemBrowser(deviceCode.verificationUrl)
+                } else {
+                    toWeb(deviceCode.verificationUrl)
+                }
+                task.updateProgress(-1f)
+                task.updateMessage(androidText(R.string.account_microsoft_get_token, deviceCode.userCode))
+                val tokenResponse = getTokenResponse(deviceCode, coroutineContext) { time ->
+                    if (useSystemBrowser) {
+                        //验证在系统浏览器中进行
+                        false
+                    } else {
+                        (!checkIfInWebScreen()).also { exit ->
+                            if (exit && time > 0) {
+                                //如果已退出网页，则视为用户想要退出登录
+                                //弹出提示
+                                Logger.debug(TAG, "User left the web page during device code polling")
+                                showToast(
+                                    androidText(R.string.account_microsoft_exit_by_user),
+                                    Toast.LENGTH_LONG
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!useSystemBrowser) {
+                    backToMain()
+                }
+                Pair(tokenResponse.accessToken, tokenResponse.refreshToken)
             }
             val account = microsoftAuth(
                 AuthType.Access,
-                tokenResponse.refreshToken,
-                tokenResponse.accessToken,
+                refreshToken,
+                accessToken,
                 updateProgress = task::updateProgress,
                 updateMessage = task::updateMessage,
             )
