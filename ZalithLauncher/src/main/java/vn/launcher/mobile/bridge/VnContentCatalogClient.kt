@@ -13,9 +13,11 @@ import org.json.JSONObject
 import vn.launcher.mobile.ui.model.CatalogContentItem
 import vn.launcher.mobile.ui.model.ContentKind
 import vn.launcher.mobile.ui.model.ContentSource
+import vn.launcher.mobile.ui.model.InstalledContentItem
 import vn.launcher.mobile.ui.model.ModLoaderType
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 object VnContentCatalogClient {
     private val http = OkHttpClient.Builder()
@@ -124,7 +126,8 @@ object VnContentCatalogClient {
                     kind = kind,
                     mcVersions = mcList,
                     loaders = parseLoaders(obj.optJSONArray("categories")),
-                    downloadsCount = obj.optLong("downloads", 0L)
+                    downloadsCount = obj.optLong("downloads", 0L),
+                    iconUrl = obj.optString("icon_url").takeIf { it.isNotBlank() }
                 )
             }
         }
@@ -187,7 +190,8 @@ object VnContentCatalogClient {
                     source = ContentSource.CURSEFORGE,
                     kind = kind,
                     mcVersions = mcList,
-                    downloadsCount = obj.optLong("downloadCount", 0L)
+                    downloadsCount = obj.optLong("downloadCount", 0L),
+                    iconUrl = obj.optJSONObject("logo")?.optString("thumbnailUrl")?.takeIf { it.isNotBlank() }
                 )
             }
         }
@@ -352,5 +356,148 @@ object VnContentCatalogClient {
             }
         }
         return result.distinct()
+    }
+
+    fun scanInstalledContent(gameDir: File, iconCacheDir: File): List<InstalledContentItem> {
+        iconCacheDir.mkdirs()
+        val out = mutableListOf<InstalledContentItem>()
+
+        fun scanDir(dirName: String, kind: ContentKind, activeExts: List<String>) {
+            val dir = File(gameDir, dirName)
+            if (!dir.isDirectory) return
+            val files = dir.listFiles()?.filter { it.isFile } ?: return
+            for (f in files) {
+                val lower = f.name.lowercase()
+                val isDisabled = lower.endsWith(".disabled")
+                val baseLower = if (isDisabled) lower.removeSuffix(".disabled") else lower
+                if (activeExts.none { baseLower.endsWith(it) }) continue
+
+                val baseName = if (isDisabled) f.name.dropLast(".disabled".length) else f.name
+                val fallbackName = baseName.substringBeforeLast('.')
+                val meta = if (kind == ContentKind.MOD) {
+                    readModMetaAndIcon(f, baseName, iconCacheDir)
+                } else {
+                    Triple(fallbackName, null, extractPackPng(f, baseName, iconCacheDir))
+                }
+                out.add(
+                    InstalledContentItem(
+                        fileName = f.name,
+                        filePath = f.absolutePath,
+                        displayName = meta.first.ifBlank { fallbackName },
+                        version = meta.second,
+                        isEnabled = !isDisabled,
+                        sizeKb = (f.length() / 1024L).coerceAtLeast(1L),
+                        kind = kind,
+                        iconPath = meta.third
+                    )
+                )
+            }
+        }
+
+        scanDir("mods", ContentKind.MOD, listOf(".jar"))
+        scanDir("resourcepacks", ContentKind.RESOURCE_PACK, listOf(".zip"))
+        scanDir("shaderpacks", ContentKind.SHADER, listOf(".zip"))
+
+        return out.sortedWith(compareBy<InstalledContentItem> { it.kind.ordinal }.thenByDescending { it.isEnabled }.thenBy { it.displayName.lowercase() })
+    }
+
+    fun toggleInstalledItem(item: InstalledContentItem): Result<File> = runCatching {
+        val src = File(item.filePath)
+        require(src.exists()) { "Không tìm thấy tệp ${item.fileName}" }
+        val newName = if (item.isEnabled) {
+            "${src.name}.disabled"
+        } else {
+            src.name.removeSuffix(".disabled")
+        }
+        val dest = File(src.parentFile, newName)
+        if (!src.renameTo(dest)) {
+            error("Không thể đổi tên ${src.name}")
+        }
+        dest
+    }
+
+    fun deleteInstalledItem(item: InstalledContentItem): Result<Unit> = runCatching {
+        val f = File(item.filePath)
+        if (f.exists() && !f.delete()) {
+            error("Không thể xoá ${item.fileName}")
+        }
+    }
+
+    private fun readModMetaAndIcon(jarFile: File, cacheKey: String, iconCacheDir: File): Triple<String, String?, String?> {
+        return runCatching {
+            ZipFile(jarFile).use { zip ->
+                var name: String? = null
+                var version: String? = null
+                var iconEntryPath: String? = null
+
+                val fabricEntry = zip.getEntry("fabric.mod.json")
+                if (fabricEntry != null) {
+                    val txt = zip.getInputStream(fabricEntry).bufferedReader().use { it.readText() }
+                    val json = JSONObject(txt)
+                    name = json.optString("name").takeIf { it.isNotBlank() } ?: json.optString("id").takeIf { it.isNotBlank() }
+                    version = json.optString("version").takeIf { it.isNotBlank() }
+                    val iconObj = json.opt("icon")
+                    iconEntryPath = when (iconObj) {
+                        is String -> iconObj.takeIf { it.isNotBlank() }
+                        is JSONObject -> {
+                            val keys = iconObj.keys()
+                            var picked: String? = null
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val v = iconObj.optString(k)
+                                if (v.isNotBlank()) picked = v
+                            }
+                            picked
+                        }
+                        else -> null
+                    }
+                } else {
+                    val quiltEntry = zip.getEntry("quilt.mod.json")
+                    if (quiltEntry != null) {
+                        val txt = zip.getInputStream(quiltEntry).bufferedReader().use { it.readText() }
+                        val meta = JSONObject(txt).optJSONObject("quilt_loader")?.optJSONObject("metadata")
+                        if (meta != null) {
+                            name = meta.optString("name").takeIf { it.isNotBlank() }
+                            iconEntryPath = meta.optString("icon").takeIf { it.isNotBlank() }
+                        }
+                        version = JSONObject(txt).optJSONObject("quilt_loader")?.optString("version")?.takeIf { it.isNotBlank() }
+                    } else {
+                        val tomlEntry = zip.getEntry("META-INF/neoforge.mods.toml") ?: zip.getEntry("META-INF/mods.toml")
+                        if (tomlEntry != null) {
+                            val txt = zip.getInputStream(tomlEntry).bufferedReader().use { it.readText() }
+                            name = Regex("""displayName\s*=\s*"([^"]+)"""").find(txt)?.groupValues?.getOrNull(1)
+                            version = Regex("""version\s*=\s*"([^"]+)"""").find(txt)?.groupValues?.getOrNull(1)
+                                ?.takeUnless { it.contains("\${") }
+                            iconEntryPath = Regex("""logoFile\s*=\s*"([^"]+)"""").find(txt)?.groupValues?.getOrNull(1)
+                        }
+                    }
+                }
+
+                val cachedIcon = extractZipImage(zip, iconEntryPath?.trimStart('/'), cacheKey, iconCacheDir)
+                Triple(name ?: cacheKey.substringBeforeLast('.'), version, cachedIcon)
+            }
+        }.getOrElse {
+            Triple(cacheKey.substringBeforeLast('.'), null, null)
+        }
+    }
+
+    private fun extractPackPng(zipFile: File, cacheKey: String, iconCacheDir: File): String? {
+        return runCatching {
+            ZipFile(zipFile).use { zip ->
+                extractZipImage(zip, "pack.png", cacheKey, iconCacheDir)
+            }
+        }.getOrNull()
+    }
+
+    private fun extractZipImage(zip: ZipFile, entryPath: String?, cacheKey: String, iconCacheDir: File): String? {
+        if (entryPath.isNullOrBlank()) return null
+        val safeName = cacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".png"
+        val outFile = File(iconCacheDir, safeName)
+        if (outFile.exists() && outFile.length() > 0L) return outFile.absolutePath
+        val entry = zip.getEntry(entryPath) ?: return null
+        zip.getInputStream(entry).use { input ->
+            outFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        return if (outFile.length() > 0L) outFile.absolutePath else null
     }
 }

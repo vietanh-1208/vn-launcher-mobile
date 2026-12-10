@@ -129,7 +129,20 @@ data class CatalogContentItem(
     val loaders: List<ModLoaderType> = emptyList(),
     val downloadsCount: Long = 0L,
     val isInstalled: Boolean = false,
-    val isInstalling: Boolean = false
+    val isInstalling: Boolean = false,
+    val iconUrl: String? = null
+)
+
+@Immutable
+data class InstalledContentItem(
+    val fileName: String,
+    val filePath: String,
+    val displayName: String,
+    val version: String? = null,
+    val isEnabled: Boolean = true,
+    val sizeKb: Long = 0L,
+    val kind: ContentKind = ContentKind.MOD,
+    val iconPath: String? = null
 )
 
 @Immutable
@@ -245,6 +258,8 @@ data class VnUiState(
     val contentKind: ContentKind = ContentKind.MOD,
     val isSearchingContent: Boolean = false,
     val contentResults: List<CatalogContentItem> = emptyList(),
+    val installedContent: List<InstalledContentItem> = emptyList(),
+    val isLoadingInstalled: Boolean = false,
     val modpackPreview: ModpackPreviewUi? = null,
     val controlLayouts: List<ControlLayoutItem> = emptyList(),
     val selectedControlLayoutId: String? = null,
@@ -273,6 +288,9 @@ data class VnUiActions(
     val onContentKindChange: (ContentKind) -> Unit = {},
     val onSearchContent: () -> Unit = {},
     val onInstallContent: (CatalogContentItem) -> Unit = {},
+    val onRefreshInstalledContent: () -> Unit = {},
+    val onToggleInstalledContent: (InstalledContentItem) -> Unit = {},
+    val onDeleteInstalledContent: (InstalledContentItem) -> Unit = {},
     val onOpenModpackPicker: () -> Unit = {},
     val onOpenDownloadGame: () -> Unit = {},
     val onRefreshServers: () -> Unit = {},

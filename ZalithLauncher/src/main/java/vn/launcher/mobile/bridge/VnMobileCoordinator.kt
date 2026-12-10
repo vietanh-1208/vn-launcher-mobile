@@ -31,6 +31,7 @@ import org.json.JSONObject
 import vn.launcher.mobile.core.VnCoreNative
 import vn.launcher.mobile.ui.model.AccountItem
 import vn.launcher.mobile.ui.model.AccountType
+import vn.launcher.mobile.ui.model.ContentKind
 import vn.launcher.mobile.ui.model.ControlLayoutItem
 import vn.launcher.mobile.ui.model.LaunchPhase
 import vn.launcher.mobile.ui.model.LaunchStatusUi
@@ -138,6 +139,7 @@ class VnMobileCoordinator(
                         selectedInstanceId = curName ?: mapped.firstOrNull()?.id
                     )
                 }
+                refreshInstalledContent()
             }
         }
         scope.launch {
@@ -266,6 +268,28 @@ class VnMobileCoordinator(
         }
     }
 
+    private fun refreshInstalledContent() {
+        val st = _state.value
+        val selId = st.selectedInstanceId ?: return
+        val ver = VersionsManager.versions.value.find { it.getVersionName() == selId }
+        val gameDir = ver?.getGameDir() ?: File(getVersionsHome(), selId)
+        val iconCacheDir = File(context.cacheDir, "vn_mod_icons")
+        _state.update { it.copy(isLoadingInstalled = true) }
+        scope.launch(Dispatchers.IO) {
+            val items = VnContentCatalogClient.scanInstalledContent(gameDir, iconCacheDir)
+            val enabledModCount = items.count { it.kind == ContentKind.MOD && it.isEnabled }
+            _state.update { cur ->
+                cur.copy(
+                    installedContent = items,
+                    isLoadingInstalled = false,
+                    instances = cur.instances.map { inst ->
+                        if (inst.id == selId) inst.copy(modCount = enabledModCount) else inst
+                    }
+                )
+            }
+        }
+    }
+
     private fun appendLog(line: String) {
         _state.update { st ->
             val next = (st.gameLogs + line).takeLast(300)
@@ -276,8 +300,11 @@ class VnMobileCoordinator(
     val actions: VnUiActions = VnUiActions(
         onSelectTab = { tab ->
             _state.update { it.copy(currentTab = tab) }
-            if (tab == VnTab.CONTENT && _state.value.contentResults.isEmpty() && !_state.value.isSearchingContent) {
-                performContentSearch()
+            if (tab == VnTab.CONTENT) {
+                refreshInstalledContent()
+                if (_state.value.contentResults.isEmpty() && !_state.value.isSearchingContent) {
+                    performContentSearch()
+                }
             }
         },
         onChangeLanguage = { lang -> _state.update { it.copy(language = lang) } },
@@ -286,6 +313,7 @@ class VnMobileCoordinator(
                 VersionsManager.saveCurrentVersion(v.getVersionName())
             }
             _state.update { it.copy(selectedInstanceId = id) }
+            refreshInstalledContent()
         },
         onDeleteInstance = { id ->
             val ver = VersionsManager.versions.value.find { it.getVersionName() == id }
@@ -373,6 +401,32 @@ class VnMobileCoordinator(
             performContentSearch()
         },
         onSearchContent = { performContentSearch() },
+        onRefreshInstalledContent = { refreshInstalledContent() },
+        onToggleInstalledContent = { item ->
+            scope.launch(Dispatchers.IO) {
+                VnContentCatalogClient.toggleInstalledItem(item)
+                    .onSuccess {
+                        val action = if (item.isEnabled) "Đã tắt" else "Đã bật"
+                        appendLog("$action ${item.displayName}")
+                        refreshInstalledContent()
+                    }
+                    .onFailure { err ->
+                        appendLog("Lỗi bật/tắt ${item.displayName}: ${err.message}")
+                    }
+            }
+        },
+        onDeleteInstalledContent = { item ->
+            scope.launch(Dispatchers.IO) {
+                VnContentCatalogClient.deleteInstalledItem(item)
+                    .onSuccess {
+                        appendLog("Đã xoá ${item.displayName}")
+                        refreshInstalledContent()
+                    }
+                    .onFailure { err ->
+                        appendLog("Lỗi xoá ${item.displayName}: ${err.message}")
+                    }
+            }
+        },
         onInstallContent = { item ->
             val st = _state.value
             val selectedInst = st.instances.find { it.id == st.selectedInstanceId }
@@ -394,6 +448,7 @@ class VnMobileCoordinator(
                 )
                 res.onSuccess { dest ->
                     appendLog("Đã cài ${item.title} -> ${dest.name}")
+                    refreshInstalledContent()
                     _state.update { cur ->
                         cur.copy(
                             contentResults = cur.contentResults.map {
