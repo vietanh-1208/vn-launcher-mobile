@@ -400,7 +400,11 @@ private fun ActiveAccountCard(
             Icon(
                 imageVector = Icons.Default.AccountCircle,
                 contentDescription = null,
-                tint = if (account?.type == AccountType.MICROSOFT) VnColors.MicrosoftBlue else VnColors.PrimaryDark
+                tint = when (account?.type) {
+                    AccountType.MICROSOFT -> VnColors.MicrosoftBlue
+                    AccountType.ELY_BY -> VnColors.Primary
+                    else -> VnColors.PrimaryDark
+                }
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -431,14 +435,27 @@ private fun ActiveAccountCard(
             }
             if (account != null) {
                 val isMs = account.type == AccountType.MICROSOFT
+                val isEly = account.type == AccountType.ELY_BY
                 Surface(
-                    color = if (isMs) VnColors.MicrosoftContainer else VnColors.OfflineContainer,
+                    color = when {
+                        isMs -> VnColors.MicrosoftContainer
+                        isEly -> VnColors.PrimaryContainer
+                        else -> VnColors.OfflineContainer
+                    },
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (isMs) strings.microsoftLabel else strings.offlineLabel,
+                        text = when {
+                            isMs -> strings.microsoftLabel
+                            isEly -> "Ely.by"
+                            else -> strings.offlineLabel
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isMs) VnColors.MicrosoftBlue else VnColors.OfflineGray,
+                        color = when {
+                            isMs -> VnColors.MicrosoftBlue
+                            isEly -> VnColors.PrimaryDark
+                            else -> VnColors.OfflineGray
+                        },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }

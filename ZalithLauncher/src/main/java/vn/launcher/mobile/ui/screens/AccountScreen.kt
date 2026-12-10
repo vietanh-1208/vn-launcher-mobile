@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import vn.launcher.mobile.ui.model.AccountItem
@@ -98,6 +99,77 @@ fun AccountScreen(
                 onOpenUrl = actions.onOpenMicrosoftVerificationUrl,
                 onCancelLogin = actions.onCancelMicrosoftLogin
             )
+        }
+
+        item {
+            ElyByLoginCard(
+                isLoggingIn = state.isElyByLoggingIn,
+                errorMessage = state.elyByError,
+                onLoginElyBy = actions.onLoginElyBy
+            )
+        }
+    }
+}
+
+@Composable
+private fun ElyByLoginCard(
+    isLoggingIn: Boolean,
+    errorMessage: String?,
+    onLoginElyBy: (String, String) -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val canSubmit = email.trim().isNotEmpty() && password.isNotEmpty() && !isLoggingIn
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = VnColors.Surface),
+        border = BorderStroke(1.dp, VnColors.Outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Đăng nhập Ely.by",
+                style = MaterialTheme.typography.titleMedium
+            )
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Email hoặc Tên tài khoản Ely.by") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Mật khẩu Ely.by") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VnColors.Error
+                )
+            }
+            Button(
+                onClick = { onLoginElyBy(email.trim(), password) },
+                enabled = canSubmit,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VnColors.Primary,
+                    contentColor = VnColors.OnPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isLoggingIn) "Đang đăng nhập Ely.by..." else "Đăng nhập Ely.by",
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -281,6 +353,7 @@ private fun AccountListItemCard(
 ) {
     val strings = LocalVnStrings.current
     val isMs = account.type == AccountType.MICROSOFT
+    val isEly = account.type == AccountType.ELY_BY
 
     Card(
         colors = CardDefaults.cardColors(
@@ -301,7 +374,11 @@ private fun AccountListItemCard(
             Icon(
                 imageVector = Icons.Default.AccountCircle,
                 contentDescription = null,
-                tint = if (isMs) VnColors.MicrosoftBlue else VnColors.PrimaryDark
+                tint = when {
+                    isMs -> VnColors.MicrosoftBlue
+                    isEly -> VnColors.Primary
+                    else -> VnColors.PrimaryDark
+                }
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -332,9 +409,17 @@ private fun AccountListItemCard(
                     }
                 }
                 Text(
-                    text = if (isMs) strings.microsoftLabel else strings.offlineLabel,
+                    text = when {
+                        isMs -> strings.microsoftLabel
+                        isEly -> "Ely.by"
+                        else -> strings.offlineLabel
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isMs) VnColors.MicrosoftBlue else VnColors.OfflineGray
+                    color = when {
+                        isMs -> VnColors.MicrosoftBlue
+                        isEly -> VnColors.Primary
+                        else -> VnColors.OfflineGray
+                    }
                 )
                 Text(
                     text = "UUID: ${account.uuid}",

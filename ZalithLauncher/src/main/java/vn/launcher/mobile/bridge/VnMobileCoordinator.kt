@@ -11,6 +11,8 @@ import android.net.Uri
 import com.movtery.zalithlauncher.game.account.Account
 import com.movtery.zalithlauncher.game.account.AccountType as ZalithAccountType
 import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.game.account.auth_server.AuthServerHelper
+import com.movtery.zalithlauncher.game.account.isAuthServerAccount
 import com.movtery.zalithlauncher.game.account.isLocalAccount
 import com.movtery.zalithlauncher.game.control.ControlManager
 import com.movtery.zalithlauncher.game.path.getVersionsHome
@@ -102,7 +104,11 @@ class VnMobileCoordinator(
                     AccountItem(
                         id = acc.uniqueUUID,
                         username = acc.username,
-                        type = if (acc.isLocalAccount() || acc.accessToken == "0") AccountType.OFFLINE else AccountType.MICROSOFT,
+                        type = when {
+                            acc.isLocalAccount() || acc.accessToken == "0" -> AccountType.OFFLINE
+                            acc.isAuthServerAccount() || !acc.otherBaseUrl.isNullOrBlank() -> AccountType.ELY_BY
+                            else -> AccountType.MICROSOFT
+                        },
                         uuid = acc.profileId,
                         isActive = acc.uniqueUUID == activeId
                     )
@@ -643,6 +649,37 @@ class VnMobileCoordinator(
             }
         },
         onStartMicrosoftLogin = { onRequestMsLoginUi() },
+        onLoginElyBy = { email, password ->
+            val trimmedEmail = email.trim()
+            if (trimmedEmail.isEmpty() || password.isEmpty()) {
+                _state.update { it.copy(elyByError = "Vui lòng nhập đầy đủ Email/Tên và Mật khẩu Ely.by.") }
+            } else {
+                _state.update { it.copy(isElyByLoggingIn = true, elyByError = null) }
+                AuthServerHelper(
+                    baseUrl = "https://authserver.ely.by/api/authlib-injector",
+                    serverName = "Ely.by",
+                    email = trimmedEmail,
+                    password = password,
+                    onSuccess = { account, _ ->
+                        runCatching { account.downloadYggdrasil() }
+                        AccountsManager.suspendSaveAccount(account)
+                        AccountsManager.setCurrentAccount(account)
+                        appendLog("Đã đăng nhập Ely.by: ${account.username}")
+                        _state.update { it.copy(isElyByLoggingIn = false, elyByError = null) }
+                    },
+                    onFailed = { err ->
+                        val msg = err.message ?: "Đăng nhập Ely.by thất bại."
+                        appendLog("Lỗi đăng nhập Ely.by: $msg")
+                        _state.update { it.copy(isElyByLoggingIn = false, elyByError = msg) }
+                    },
+                    onFinally = {
+                        _state.update { it.copy(isElyByLoggingIn = false) }
+                    }
+                ).createNewAccount(context) { profiles, select ->
+                    profiles.firstOrNull()?.let(select)
+                }
+            }
+        },
         onOpenMicrosoftVerificationUrl = { url ->
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

@@ -55,7 +55,8 @@ enum class ModLoaderType(
 
 enum class AccountType {
     OFFLINE,
-    MICROSOFT
+    MICROSOFT,
+    ELY_BY
 }
 
 enum class ContentSource(val displayName: String) {
@@ -244,6 +245,8 @@ data class VnUiState(
     val accounts: List<AccountItem> = emptyList(),
     val activeAccountId: String? = null,
     val microsoftAuth: MicrosoftAuthSessionUi = MicrosoftAuthSessionUi(),
+    val isElyByLoggingIn: Boolean = false,
+    val elyByError: String? = null,
     val ramMb: Int = 2048,
     val minRamMb: Int = 512,
     val maxRamMb: Int = 8192,
@@ -315,6 +318,7 @@ data class VnUiActions(
     val onStartMicrosoftLogin: () -> Unit = {},
     val onOpenMicrosoftVerificationUrl: (String) -> Unit = {},
     val onCancelMicrosoftLogin: () -> Unit = {},
+    val onLoginElyBy: (String, String) -> Unit = { _, _ -> },
     val onSelectControlLayout: (String) -> Unit = {},
     val onImportControlLayout: () -> Unit = {},
     val onChangeJvmArgs: (String) -> Unit = {},
