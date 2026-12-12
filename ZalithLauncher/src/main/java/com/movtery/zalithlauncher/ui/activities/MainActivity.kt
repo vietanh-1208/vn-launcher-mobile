@@ -277,12 +277,7 @@ class MainActivity : BaseAppCompatActivity() {
         //初始化通知管理（创建渠道）
         NotificationManager.initManager(this)
 
-        //检查更新
-        if (!isImporting && launcherUpgradeViewModel.operation == LauncherUpgradeOperation.None) {
-            lifecycleScope.launch {
-                launcherUpgradeViewModel.checkOnAppStart()
-            }
-        }
+        // Disabled Zalith upstream updater; VN Launcher Mobile uses its own GitHub updater in VnMobileCoordinator.
 
         // Sponsors dialog disabled for VN Launcher Mobile UI
         /*

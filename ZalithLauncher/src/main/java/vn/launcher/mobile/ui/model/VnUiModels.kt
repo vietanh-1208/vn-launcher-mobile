@@ -229,6 +229,33 @@ data class ServerItem(
 )
 
 @Immutable
+data class UpdateStatusUi(
+    val isChecking: Boolean = false,
+    val hasUpdate: Boolean = false,
+    val latestVersion: String = "",
+    val releaseNotes: String = "",
+    val apkUrl: String = "",
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val statusMessage: String? = null
+)
+
+@Immutable
+data class CreateVersionModalUi(
+    val isLoadingVersions: Boolean = false,
+    val releaseVersions: List<String> = emptyList(),
+    val allVersions: List<String> = emptyList(),
+    val showSnapshots: Boolean = false,
+    val searchQuery: String = "",
+    val selectedVersion: String = "1.21.4",
+    val customName: String = "",
+    val selectedLoader: ModLoaderType = ModLoaderType.FABRIC,
+    val isInstalling: Boolean = false,
+    val installStatus: String? = null,
+    val errorMessage: String? = null
+)
+
+@Immutable
 data class LaunchStatusUi(
     val phase: LaunchPhase = LaunchPhase.IDLE,
     val progress: Float = 0f,
@@ -264,6 +291,7 @@ data class VnUiState(
     val installedContent: List<InstalledContentItem> = emptyList(),
     val isLoadingInstalled: Boolean = false,
     val modpackPreview: ModpackPreviewUi? = null,
+    val createVersionModal: CreateVersionModalUi? = null,
     val controlLayouts: List<ControlLayoutItem> = emptyList(),
     val selectedControlLayoutId: String? = null,
     val servers: List<ServerItem> = emptyList(),
@@ -271,7 +299,9 @@ data class VnUiState(
     val newServerName: String = "",
     val newServerIp: String = "",
     val gameLogs: List<String> = emptyList(),
-    val appVersion: String = "1.0.0"
+    val appVersion: String = "2.0.0",
+    val lockNoBobAndFov: Boolean = true,
+    val updateStatus: UpdateStatusUi = UpdateStatusUi()
 )
 
 @Immutable
@@ -296,6 +326,14 @@ data class VnUiActions(
     val onDeleteInstalledContent: (InstalledContentItem) -> Unit = {},
     val onOpenModpackPicker: () -> Unit = {},
     val onOpenDownloadGame: () -> Unit = {},
+    val onDismissCreateVersion: () -> Unit = {},
+    val onCreateVersionNameChange: (String) -> Unit = {},
+    val onCreateVersionSearchChange: (String) -> Unit = {},
+    val onCreateVersionSelectMc: (String) -> Unit = {},
+    val onCreateVersionToggleSnapshots: (Boolean) -> Unit = {},
+    val onCreateVersionSelectLoader: (ModLoaderType) -> Unit = {},
+    val onConfirmCreateVersion: () -> Unit = {},
+    val onCancelCreateVersionInstall: () -> Unit = {},
     val onRefreshServers: () -> Unit = {},
     val onNewServerNameChange: (String) -> Unit = {},
     val onNewServerIpChange: (String) -> Unit = {},
@@ -323,5 +361,8 @@ data class VnUiActions(
     val onImportControlLayout: () -> Unit = {},
     val onChangeJvmArgs: (String) -> Unit = {},
     val onClearLogs: () -> Unit = {},
-    val onCopyLogs: () -> Unit = {}
+    val onCopyLogs: () -> Unit = {},
+    val onCheckUpdate: () -> Unit = {},
+    val onDownloadAndInstallUpdate: () -> Unit = {},
+    val onToggleLockNoBobAndFov: (Boolean) -> Unit = {}
 )

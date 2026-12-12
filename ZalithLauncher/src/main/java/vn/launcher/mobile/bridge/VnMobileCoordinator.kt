@@ -14,9 +14,16 @@ import com.movtery.zalithlauncher.game.account.AccountsManager
 import com.movtery.zalithlauncher.game.account.auth_server.AuthServerHelper
 import com.movtery.zalithlauncher.game.account.isAuthServerAccount
 import com.movtery.zalithlauncher.game.account.isLocalAccount
+import com.movtery.zalithlauncher.game.addons.modloader.fabriclike.fabric.FabricVersions
+import com.movtery.zalithlauncher.game.addons.modloader.forgelike.forge.ForgeVersions
+import com.movtery.zalithlauncher.game.addons.modloader.forgelike.neoforge.NeoForgeVersions
 import com.movtery.zalithlauncher.game.control.ControlManager
+import com.movtery.zalithlauncher.game.download.game.GameDownloadInfo
+import com.movtery.zalithlauncher.game.download.game.GameInstaller
 import com.movtery.zalithlauncher.game.path.getVersionsHome
 import com.movtery.zalithlauncher.game.version.installed.VersionsManager
+import com.movtery.zalithlauncher.game.versioninfo.MinecraftVersion
+import com.movtery.zalithlauncher.game.versioninfo.MinecraftVersions
 import com.movtery.zalithlauncher.setting.GameSettings
 import com.movtery.zalithlauncher.setting.RendererSettings
 import com.movtery.zalithlauncher.viewmodel.LaunchGameViewModel
@@ -35,6 +42,7 @@ import vn.launcher.mobile.ui.model.AccountItem
 import vn.launcher.mobile.ui.model.AccountType
 import vn.launcher.mobile.ui.model.ContentKind
 import vn.launcher.mobile.ui.model.ControlLayoutItem
+import vn.launcher.mobile.ui.model.CreateVersionModalUi
 import vn.launcher.mobile.ui.model.LaunchPhase
 import vn.launcher.mobile.ui.model.LaunchStatusUi
 import vn.launcher.mobile.ui.model.InstanceItem
@@ -43,6 +51,7 @@ import vn.launcher.mobile.ui.model.ModLoaderType
 import vn.launcher.mobile.ui.model.ModpackFormat
 import vn.launcher.mobile.ui.model.ModpackPreviewUi
 import vn.launcher.mobile.ui.model.RendererType
+import vn.launcher.mobile.ui.model.UpdateStatusUi
 import vn.launcher.mobile.ui.model.VnLanguage
 import vn.launcher.mobile.ui.model.VnTab
 import vn.launcher.mobile.ui.model.VnUiActions
@@ -62,6 +71,161 @@ class VnMobileCoordinator(
     val state: StateFlow<VnUiState> = _state.asStateFlow()
 
     private var stagedSourceFile: File? = null
+    private var activeGameInstaller: GameInstaller? = null
+
+    private fun openCreateVersionModal() {
+        val cached = MinecraftVersions.allVersions.value
+        val releases = cached.filter { it.type == MinecraftVersion.Type.Release }.map { it.version.id }
+        val allIds = cached.map { it.version.id }
+        val defaultVer = releases.firstOrNull() ?: "1.21.4"
+
+        _state.update {
+            it.copy(
+                createVersionModal = CreateVersionModalUi(
+                    isLoadingVersions = releases.isEmpty(),
+                    releaseVersions = releases,
+                    allVersions = allIds,
+                    selectedVersion = defaultVer
+                )
+            )
+        }
+
+        if (releases.isEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    MinecraftVersions.refreshVersions(false)
+                }
+                val fetched = MinecraftVersions.allVersions.value
+                val rel = fetched.filter { it.type == MinecraftVersion.Type.Release }.map { it.version.id }
+                val all = fetched.map { it.version.id }
+                val first = rel.firstOrNull() ?: "1.21.4"
+                _state.update { st ->
+                    val m = st.createVersionModal ?: return@update st
+                    st.copy(
+                        createVersionModal = m.copy(
+                            isLoadingVersions = false,
+                            releaseVersions = rel,
+                            allVersions = all,
+                            selectedVersion = if (m.selectedVersion in all) m.selectedVersion else first,
+                            errorMessage = if (all.isEmpty()) "Không tải được danh sách phiên bản. Kiểm tra lại mạng." else null
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun confirmCreateVersionInstall() {
+        val modal = _state.value.createVersionModal ?: return
+        if (modal.isInstalling) return
+        val mcVer = modal.selectedVersion.trim()
+        if (mcVer.isEmpty()) return
+
+        val rawName = modal.customName.trim().ifBlank {
+            if (modal.selectedLoader == ModLoaderType.VANILLA) "Minecraft $mcVer"
+            else "Minecraft $mcVer (${modal.selectedLoader.displayName})"
+        }
+        val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "Minecraft $mcVer" }
+
+        _state.update { st ->
+            st.copy(
+                createVersionModal = modal.copy(
+                    isInstalling = true,
+                    installStatus = "Đang tìm bộ nạp ${modal.selectedLoader.displayName} cho $mcVer...",
+                    errorMessage = null
+                )
+            )
+        }
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                val fabricVer = if (modal.selectedLoader == ModLoaderType.FABRIC) {
+                    FabricVersions.fetchFabricLoaderList(mcVer)?.firstOrNull()
+                        ?: throw IllegalStateException("Không tìm thấy bản Fabric cho $mcVer")
+                } else null
+
+                val forgeVer = if (modal.selectedLoader == ModLoaderType.FORGE) {
+                    ForgeVersions.fetchForgeList(mcVer)?.firstOrNull()
+                        ?: throw IllegalStateException("Không tìm thấy bản Forge cho $mcVer")
+                } else null
+
+                val neoforgeVer = if (modal.selectedLoader == ModLoaderType.NEOFORGE) {
+                    NeoForgeVersions.fetchNeoForgeList(gameVersion = mcVer)?.firstOrNull()
+                        ?: throw IllegalStateException("Không tìm thấy bản NeoForge cho $mcVer")
+                } else null
+
+                val info = GameDownloadInfo(
+                    gameVersion = mcVer,
+                    customVersionName = safeName,
+                    fabric = fabricVer,
+                    forge = forgeVer,
+                    neoforge = neoforgeVer
+                )
+
+                _state.update { st ->
+                    st.copy(
+                        createVersionModal = st.createVersionModal?.copy(
+                            installStatus = "Đang tải & cài đặt $safeName..."
+                        )
+                    )
+                }
+
+                withContext(Dispatchers.Main) {
+                    val installer = GameInstaller(context, info, scope)
+                    activeGameInstaller = installer
+                    installer.installGame(
+                        onInstalled = { installedVer ->
+                            activeGameInstaller = null
+                            VersionsManager.refresh("[VnCreateVersion] onInstalled", installedVer)
+                            appendLog("Đã tải & cài đặt xong phiên bản $installedVer")
+                            _state.update { st ->
+                                st.copy(
+                                    selectedInstanceId = installedVer,
+                                    createVersionModal = null
+                                )
+                            }
+                        },
+                        onError = { err ->
+                            activeGameInstaller = null
+                            appendLog("Lỗi cài $safeName: ${err.message}")
+                            _state.update { st ->
+                                st.copy(
+                                    createVersionModal = st.createVersionModal?.copy(
+                                        isInstalling = false,
+                                        installStatus = null,
+                                        errorMessage = "Lỗi tải game: ${err.message ?: err.javaClass.simpleName}"
+                                    )
+                                )
+                            }
+                        },
+                        onGameAlreadyInstalled = {
+                            activeGameInstaller = null
+                            _state.update { st ->
+                                st.copy(
+                                    createVersionModal = st.createVersionModal?.copy(
+                                        isInstalling = false,
+                                        installStatus = null,
+                                        errorMessage = "Tên phiên bản \"$safeName\" đã tồn tại, hãy đặt tên khác."
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                appendLog("Lỗi chuẩn bị tải $safeName: ${e.message}")
+                _state.update { st ->
+                    st.copy(
+                        createVersionModal = st.createVersionModal?.copy(
+                            isInstalling = false,
+                            installStatus = null,
+                            errorMessage = e.message ?: "Lỗi không xác định"
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     private fun initialState(): VnUiState {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -69,7 +233,7 @@ class VnMobileCoordinator(
         am?.getMemoryInfo(memInfo)
         val totalMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(2048L)
         val recRam = runCatching { VnCoreNative.nativeRecommendRamMb(totalMb) }.getOrDefault(2048)
-        val ver = runCatching { VnCoreNative.nativeVersion() }.getOrDefault("2.6.2")
+        val ver = "2.0.0"
         val resRatio = runCatching { RendererSettings.resolutionRatio.getValue() }.getOrDefault(100).coerceIn(50, 100)
         return VnUiState(
             language = VnLanguage.VI,
@@ -91,6 +255,7 @@ class VnMobileCoordinator(
         if (RendererSettings.renderer.getValue().isBlank()) {
             RendererSettings.renderer.save(rendererIdFor(_state.value.renderer))
         }
+        checkForAppUpdate(manual = false)
         scope.launch {
             AccountsManager.accountsFlow.collect { list ->
                 val activeId = AccountsManager.currentAccountFlow.value?.uniqueUUID
@@ -336,10 +501,13 @@ class VnMobileCoordinator(
                 ?: VersionsManager.currentVersion.value
             if (ver == null) {
                 appendLog("Chưa có phiên bản game nào -> mở trình tải Minecraft.")
-                onRequestDownloadGameUi()
+                openCreateVersionModal()
             } else {
                 appendLog("Khởi chạy ${ver.getVersionName()} với RAM ${_state.value.ramMb} MB...")
                 scope.launch(Dispatchers.IO) {
+                    if (_state.value.lockNoBobAndFov) {
+                        applyBobAndFovToGameDir(ver.getGameDir(), true)
+                    }
                     VnFeaturedServersClient.syncServersDat(context, ver.getGameDir())
                     withContext(Dispatchers.Main) {
                         launchGameViewModel.tryLaunch(ver)
@@ -477,7 +645,35 @@ class VnMobileCoordinator(
             }
         },
         onOpenModpackPicker = { onRequestModpackPicker() },
-        onOpenDownloadGame = { onRequestDownloadGameUi() },
+        onOpenDownloadGame = { openCreateVersionModal() },
+        onDismissCreateVersion = {
+            if (_state.value.createVersionModal?.isInstalling != true) {
+                _state.update { it.copy(createVersionModal = null) }
+            }
+        },
+        onCreateVersionNameChange = { v ->
+            _state.update { st -> st.copy(createVersionModal = st.createVersionModal?.copy(customName = v, errorMessage = null)) }
+        },
+        onCreateVersionSearchChange = { q ->
+            _state.update { st -> st.copy(createVersionModal = st.createVersionModal?.copy(searchQuery = q)) }
+        },
+        onCreateVersionSelectMc = { mc ->
+            _state.update { st -> st.copy(createVersionModal = st.createVersionModal?.copy(selectedVersion = mc, errorMessage = null)) }
+        },
+        onCreateVersionToggleSnapshots = { show ->
+            _state.update { st -> st.copy(createVersionModal = st.createVersionModal?.copy(showSnapshots = show)) }
+        },
+        onCreateVersionSelectLoader = { ldr ->
+            _state.update { st -> st.copy(createVersionModal = st.createVersionModal?.copy(selectedLoader = ldr, errorMessage = null)) }
+        },
+        onConfirmCreateVersion = { confirmCreateVersionInstall() },
+        onCancelCreateVersionInstall = {
+            activeGameInstaller?.cancelInstall()
+            activeGameInstaller = null
+            _state.update { st ->
+                st.copy(createVersionModal = st.createVersionModal?.copy(isInstalling = false, installStatus = null))
+            }
+        },
         onRefreshServers = { refreshServers(fetchRemote = true, ping = true) },
         onNewServerNameChange = { n -> _state.update { it.copy(newServerName = n) } },
         onNewServerIpChange = { ip -> _state.update { it.copy(newServerIp = ip) } },
@@ -504,10 +700,13 @@ class VnMobileCoordinator(
             val ver = VersionsManager.versions.value.find { it.getVersionName() == selId }
                 ?: VersionsManager.currentVersion.value
             if (ver == null) {
-                onRequestDownloadGameUi()
+                openCreateVersionModal()
             } else {
                 appendLog("Đồng bộ servers.dat & khởi chạy ${ver.getVersionName()} (Server: ${srv.ip})...")
                 scope.launch(Dispatchers.IO) {
+                    if (_state.value.lockNoBobAndFov) {
+                        applyBobAndFovToGameDir(ver.getGameDir(), true)
+                    }
                     VnFeaturedServersClient.syncServersDat(context, ver.getGameDir())
                     withContext(Dispatchers.Main) {
                         launchGameViewModel.tryLaunch(ver)
@@ -699,8 +898,138 @@ class VnMobileCoordinator(
         onImportControlLayout = { onRequestControlPicker() },
         onChangeJvmArgs = { args -> _state.update { it.copy(jvmArgs = args) } },
         onClearLogs = { _state.update { it.copy(gameLogs = emptyList()) } },
-        onCopyLogs = { appendLog("Đã sao chép log.") }
+        onCopyLogs = { appendLog("Đã sao chép log.") },
+        onCheckUpdate = { checkForAppUpdate(manual = true) },
+        onDownloadAndInstallUpdate = { downloadAndInstallUpdate() },
+        onToggleLockNoBobAndFov = { enabled ->
+            _state.update { it.copy(lockNoBobAndFov = enabled) }
+            val selId = _state.value.selectedInstanceId
+            val ver = VersionsManager.versions.value.find { it.getVersionName() == selId }
+                ?: VersionsManager.currentVersion.value
+            val gameDir = ver?.getGameDir()
+            if (gameDir != null) {
+                scope.launch(Dispatchers.IO) {
+                    applyBobAndFovToGameDir(gameDir, enabled)
+                }
+            }
+        }
     )
+
+    private fun checkForAppUpdate(manual: Boolean) {
+        if (_state.value.updateStatus.isChecking || _state.value.updateStatus.isDownloading) return
+        _state.update {
+            it.copy(
+                updateStatus = it.updateStatus.copy(
+                    isChecking = true,
+                    statusMessage = if (manual) "Đang kiểm tra bản cập nhật..." else it.updateStatus.statusMessage
+                )
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            val currentVer = _state.value.appVersion
+            VnMobileUpdater.fetchLatestRelease().onSuccess { rel ->
+                val newer = rel.apkUrl != null && VnMobileUpdater.isNewerVersion(rel.version, currentVer)
+                _state.update { st ->
+                    st.copy(
+                        updateStatus = UpdateStatusUi(
+                            isChecking = false,
+                            hasUpdate = newer,
+                            latestVersion = rel.version,
+                            releaseNotes = rel.notes,
+                            apkUrl = rel.apkUrl.orEmpty(),
+                            statusMessage = when {
+                                newer -> "Có bản mới v${rel.version}!"
+                                manual -> "Bạn đang dùng bản mới nhất (v$currentVer)."
+                                else -> null
+                            }
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    st.copy(
+                        updateStatus = st.updateStatus.copy(
+                            isChecking = false,
+                            statusMessage = if (manual) "Không kiểm tra được cập nhật: ${err.message}" else null
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallUpdate() {
+        val up = _state.value.updateStatus
+        if (up.isDownloading || up.apkUrl.isBlank()) return
+        _state.update {
+            it.copy(
+                updateStatus = up.copy(
+                    isDownloading = true,
+                    downloadProgress = 0f,
+                    statusMessage = "Đang tải bản cập nhật v${up.latestVersion}..."
+                )
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            VnMobileUpdater.downloadApk(context, up.apkUrl, up.latestVersion) { p ->
+                _state.update { st ->
+                    st.copy(updateStatus = st.updateStatus.copy(downloadProgress = p))
+                }
+            }.onSuccess { apkFile ->
+                _state.update { st ->
+                    st.copy(
+                        updateStatus = st.updateStatus.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            statusMessage = "Đang mở trình cài đặt..."
+                        )
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    VnMobileUpdater.installApk(context, apkFile).onFailure { e ->
+                        _state.update { st ->
+                            st.copy(updateStatus = st.updateStatus.copy(statusMessage = "Lỗi mở cài đặt: ${e.message}"))
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    st.copy(
+                        updateStatus = st.updateStatus.copy(
+                            isDownloading = false,
+                            statusMessage = "Tải cập nhật thất bại: ${err.message}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyBobAndFovToGameDir(gameDir: File, disableBobAndFov: Boolean) {
+        runCatching {
+            gameDir.mkdirs()
+            val optFile = File(gameDir, "options.txt")
+            val map = linkedMapOf<String, String>()
+            if (optFile.isFile) {
+                optFile.readLines().forEach { line ->
+                    val idx = line.indexOf(':')
+                    if (idx > 0) {
+                        map[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+                    }
+                }
+            }
+            if (disableBobAndFov) {
+                map["bobView"] = "false"
+                map["fovEffectScale"] = "0.0"
+                map["screenEffectScale"] = "0.0"
+            } else {
+                map["bobView"] = "true"
+                map["fovEffectScale"] = "1.0"
+                map["screenEffectScale"] = "1.0"
+            }
+            optFile.writeText(map.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n")
+        }
+    }
 
     private fun applyFastOptionsTxt(gameDir: File) {
         runCatching {
@@ -725,6 +1054,9 @@ class VnMobileCoordinator(
             map["maxFps"] = "260"
             map["biomeBlendRadius"] = "0"
             map["ao"] = "0"
+            map["bobView"] = "false"
+            map["fovEffectScale"] = "0.0"
+            map["screenEffectScale"] = "0.0"
             optFile.writeText(map.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n")
         }
     }

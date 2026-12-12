@@ -42,6 +42,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +63,7 @@ import vn.launcher.mobile.ui.model.AccountType
 import vn.launcher.mobile.ui.model.InstanceItem
 import vn.launcher.mobile.ui.model.LaunchPhase
 import vn.launcher.mobile.ui.model.RendererType
+import vn.launcher.mobile.ui.model.UpdateStatusUi
 import vn.launcher.mobile.ui.model.VnLanguage
 import vn.launcher.mobile.ui.model.VnTab
 import vn.launcher.mobile.ui.model.VnUiActions
@@ -120,6 +123,13 @@ fun HomeScreen(
                     modifier = Modifier.weight(0.9f),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    UpdateBannerCard(
+                        language = state.language,
+                        appVersion = state.appVersion,
+                        updateStatus = state.updateStatus,
+                        onCheckUpdate = actions.onCheckUpdate,
+                        onDownloadAndInstall = actions.onDownloadAndInstallUpdate
+                    )
                     QuickConfigCard(
                         language = state.language,
                         ramMb = state.ramMb,
@@ -127,11 +137,13 @@ fun HomeScreen(
                         maxRamMb = state.maxRamMb,
                         renderer = state.renderer,
                         resolutionPercent = state.resolutionPercent,
+                        lockNoBobAndFov = state.lockNoBobAndFov,
                         isApplyingOptimize = state.isApplyingOptimize,
                         optimizeStatusMessage = state.optimizeStatusMessage,
                         onChangeRamMb = actions.onChangeRamMb,
                         onSelectRenderer = actions.onSelectRenderer,
                         onChangeResolutionPercent = actions.onChangeResolutionPercent,
+                        onToggleLockNoBobAndFov = actions.onToggleLockNoBobAndFov,
                         onOptimizeLowEndDevice = actions.onOptimizeLowEndDevice
                     )
                 }
@@ -141,6 +153,13 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                UpdateBannerCard(
+                    language = state.language,
+                    appVersion = state.appVersion,
+                    updateStatus = state.updateStatus,
+                    onCheckUpdate = actions.onCheckUpdate,
+                    onDownloadAndInstall = actions.onDownloadAndInstallUpdate
+                )
                 InstanceSelectorCard(
                     instances = state.instances,
                     selectedInstance = selectedInstance,
@@ -166,11 +185,13 @@ fun HomeScreen(
                     maxRamMb = state.maxRamMb,
                     renderer = state.renderer,
                     resolutionPercent = state.resolutionPercent,
+                    lockNoBobAndFov = state.lockNoBobAndFov,
                     isApplyingOptimize = state.isApplyingOptimize,
                     optimizeStatusMessage = state.optimizeStatusMessage,
                     onChangeRamMb = actions.onChangeRamMb,
                     onSelectRenderer = actions.onSelectRenderer,
                     onChangeResolutionPercent = actions.onChangeResolutionPercent,
+                    onToggleLockNoBobAndFov = actions.onToggleLockNoBobAndFov,
                     onOptimizeLowEndDevice = actions.onOptimizeLowEndDevice
                 )
             }
@@ -568,6 +589,97 @@ private fun LaunchActionCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun UpdateBannerCard(
+    language: VnLanguage,
+    appVersion: String,
+    updateStatus: UpdateStatusUi,
+    onCheckUpdate: () -> Unit,
+    onDownloadAndInstall: () -> Unit
+) {
+    val isVi = language == VnLanguage.VI
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (updateStatus.hasUpdate) VnColors.Mist else VnColors.Surface
+        ),
+        border = BorderStroke(
+            width = if (updateStatus.hasUpdate) 1.5.dp else 1.dp,
+            color = if (updateStatus.hasUpdate) VnColors.Primary else VnColors.Outline
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isVi) "Cập nhật VN Launcher (v$appVersion)" else "VN Launcher Update (v$appVersion)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = VnColors.TextPrimary
+                    )
+                    if (!updateStatus.statusMessage.isNullOrBlank()) {
+                        Text(
+                            text = updateStatus.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateStatus.hasUpdate) VnColors.PrimaryDark else VnColors.TextSecondary,
+                            fontWeight = if (updateStatus.hasUpdate) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (updateStatus.hasUpdate) {
+                    Button(
+                        onClick = onDownloadAndInstall,
+                        enabled = !updateStatus.isDownloading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VnColors.Primary,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isVi) "Cập nhật v${updateStatus.latestVersion}" else "Update v${updateStatus.latestVersion}",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onCheckUpdate,
+                        enabled = !updateStatus.isChecking,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (updateStatus.isChecking) {
+                                if (isVi) "Đang kiểm tra..." else "Checking..."
+                            } else {
+                                if (isVi) "Kiểm tra cập nhật" else "Check Update"
+                            },
+                            color = VnColors.PrimaryDark,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (updateStatus.isDownloading) {
+                LinearProgressIndicator(
+                    progress = { updateStatus.downloadProgress.coerceIn(0f, 1f) },
+                    color = VnColors.Primary,
+                    trackColor = VnColors.PrimaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun QuickConfigCard(
     language: VnLanguage,
     ramMb: Int,
@@ -575,11 +687,13 @@ private fun QuickConfigCard(
     maxRamMb: Int,
     renderer: RendererType,
     resolutionPercent: Int,
+    lockNoBobAndFov: Boolean,
     isApplyingOptimize: Boolean,
     optimizeStatusMessage: String?,
     onChangeRamMb: (Int) -> Unit,
     onSelectRenderer: (RendererType) -> Unit,
     onChangeResolutionPercent: (Int) -> Unit,
+    onToggleLockNoBobAndFov: (Boolean) -> Unit,
     onOptimizeLowEndDevice: () -> Unit
 ) {
     val strings = LocalVnStrings.current
@@ -731,6 +845,42 @@ private fun QuickConfigCard(
                         )
                     )
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = if (language == VnLanguage.VI) {
+                            "Tắt lay động tầm nhìn & hiệu ứng FOV"
+                        } else {
+                            "Disable View Bobbing & FOV Effects"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VnColors.TextPrimary
+                    )
+                    Text(
+                        text = if (language == VnLanguage.VI) {
+                            "Khóa bobView=false, fovEffectScale=0.0 cho Fabric"
+                        } else {
+                            "Lock bobView=false & fovEffectScale=0.0 on launch"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VnColors.TextSecondary
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = lockNoBobAndFov,
+                    onCheckedChange = onToggleLockNoBobAndFov,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = VnColors.Primary
+                    )
+                )
             }
 
             Button(

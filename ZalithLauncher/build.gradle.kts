@@ -247,7 +247,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("releaseBuild")
+            val hasReleaseKey = !getKeyFromLocal("STORE_PASSWORD", ".store_password.txt").isNullOrBlank()
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "releaseBuild" else "debugBuild")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -135,7 +135,7 @@ object MCOptions {
 
         runCatching {
             tempFile.writeText(
-                parameterMap.entries.joinToString("\n") { "${it.key}:${it.value}" }
+                parameterMap.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n"
             )
             tempFile.renameTo(targetFile)
         }.onFailure {
