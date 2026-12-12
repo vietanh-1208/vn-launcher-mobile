@@ -235,12 +235,16 @@ class VnMobileCoordinator(
         val recRam = runCatching { VnCoreNative.nativeRecommendRamMb(totalMb) }.getOrDefault(2048)
         val ver = "2.0.0"
         val resRatio = runCatching { RendererSettings.resolutionRatio.getValue() }.getOrDefault(100).coerceIn(50, 100)
+        val savedJvmArgs = runCatching { GameSettings.jvmArgs.getValue() }
+            .getOrDefault("")
+            .ifBlank { "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions" }
         return VnUiState(
             language = VnLanguage.VI,
             ramMb = recRam,
             minRamMb = 512,
             maxRamMb = (totalMb / 2).toInt().coerceAtLeast(2048),
             resolutionPercent = resRatio,
+            jvmArgs = savedJvmArgs,
             appVersion = ver
         )
     }
@@ -896,7 +900,10 @@ class VnMobileCoordinator(
             }
         },
         onImportControlLayout = { onRequestControlPicker() },
-        onChangeJvmArgs = { args -> _state.update { it.copy(jvmArgs = args) } },
+        onChangeJvmArgs = { args ->
+            GameSettings.jvmArgs.save(args)
+            _state.update { it.copy(jvmArgs = args) }
+        },
         onClearLogs = { _state.update { it.copy(gameLogs = emptyList()) } },
         onCopyLogs = { appendLog("Đã sao chép log.") },
         onCheckUpdate = { checkForAppUpdate(manual = true) },
