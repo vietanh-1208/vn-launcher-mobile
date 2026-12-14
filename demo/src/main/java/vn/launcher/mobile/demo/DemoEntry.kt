@@ -1,4 +1,4 @@
-package vn.launcher.mobile.demo
+﻿package vn.launcher.mobile.demo
 
 /**
  * VN Launcher Mobile - Public UI Demo Skeleton
@@ -7,7 +7,7 @@ package vn.launcher.mobile.demo
  */
 data class DemoLauncherState(
     val appName: String = "VN Launcher Mobile",
-    val version: String = "2.1.0-demo",
+    val version: String = "2.2.0-demo",
     val supportedLoaders: List<String> = listOf("Vanilla", "Fabric", "Forge", "NeoForge", "Quilt"),
     val defaultRenderer: String = "MobileGlues",
     val releaseFeedUrl: String = "https://api.github.com/repos/vietanh-1208/vn-launcher-mobile/releases/latest"
